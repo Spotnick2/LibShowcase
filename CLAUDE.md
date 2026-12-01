@@ -107,7 +107,10 @@ As LibGlass: raise `MINOR` for every behaviour change in the same PR, tag the me
 and repeat this repo's non-dot ignores under `Libs/LibShowcase-1.0/`. Before tagging: **every**
 consumer's tests against this checkout (`$env:LIBSHOWCASE = 'C:\Projects\WoW\LibShowcase'`, then
 `pwsh ..\AltStable\tests\run.ps1`, `pwsh ..\PortalRoulette\tests\run.ps1`, and
-`pwsh tests\run.ps1` from `..\123`) and an in-game check. After tagging: freeze the release,
+`pwsh tests\run.ps1` from `..\123`) and an in-game check. Before that check, deploy this checkout
+into every addon in the client whose embedded copy has the same MINOR (`Tools\deploy.ps1 -Addon X`):
+at an equal MINOR LibStub keeps the first copy loaded, so a dev copy from an earlier commit runs
+instead of the probe's (#83: AltStable's stale MINOR 16 ran in runs #599 and #601). After tagging: freeze the release,
 whole, as `tests/fixtures/LibShowcase-rN/` and add N to `RELEASES` in `tests/test_upgrade.lua`
 (r3: #10; r4: #16; r10: #60; r12: #65; r14: #74; r15: #79), and publish a GitHub Release for the tag (#13):
 `gh release create rN --verify-tag --latest --title "rN: <what changed>" --notes-file <notes>`.
