@@ -2749,17 +2749,31 @@ end
 -- put it back (Drop's result, no lift left, the old parent: a refused drop
 -- could leave values that pass, Codex, PR #84), the effective scale while
 -- lifted, and the scale read back before the lift.
+-- The 6th return: IsIgnoringParentScale() before the lift, while lifted and
+-- after the drop. Run #599 (2026-12-01) dropped the ignoring frame divided by
+-- its parent's scale, though it still ignored it after the drop: what does the
+-- client report while the frame has no parent?
+local function R16Ignoring(frame)
+    local fn = frame.IsIgnoringParentScale
+    if type(fn) ~= "function" then return "no method" end
+    local ok, v = pcall(fn, frame)
+    return ok and tostring(v) or ("error " .. tostring(v))
+end
 local function R16Trial(frame, start, keep, change)
     frame:SetScale(start)
     local read, parent = frame:GetScale(), frame:GetParent()
+    local flags = { R16Ignoring(frame) }
     SC.opts.keepLiftedScale = keep
     local ok, why = SC:Lift(frame)
     if not ok then error("Lift refused: " .. tostring(why), 0) end
     local lifted = frame:GetEffectiveScale()
+    flags[2] = R16Ignoring(frame)
     if change then frame:SetScale(change) end
     local dropped = SC:Drop(frame)
     local back = dropped == true and not SC:IsLifted(frame) and frame:GetParent() == parent
-    return frame:GetScale(), frame:GetEffectiveScale(), back, lifted, read
+    flags[3] = R16Ignoring(frame)
+    return frame:GetScale(), frame:GetEffectiveScale(), back, lifted, read,
+        ("IsIgnoringParentScale: before the lift %s, lifted %s, after the drop %s"):format(flags[1], flags[2], flags[3])
 end
 local function R16Back(back) return back and "" or " NOT PUT BACK (the drop refused, or another parent)" end
 
@@ -2803,10 +2817,11 @@ local function R16Measure()
         s, e, back = R16Trial(child, 0.8, false, 1.25 * pe)
         trial(back and R16Near(s, 0.8), ("not opted in, changed while lifted: dropped at %s (want 0.8, the recorded scale)%s")
             :format(R16Num(s), R16Back(back)))
-        s, e, back = R16Trial(own, 0.9, true, 0.8)
+        local flags
+        s, e, back, _, _, flags = R16Trial(own, 0.9, true, 0.8)
         trial(back and R16Near(s, 0.8) and R16Near(e, 0.8),
-            ("ignoring its parent's scale, opted in, changed to 0.8 while lifted: dropped at %s, effective %s (want 0.8 and 0.8)%s")
-                :format(R16Num(s), R16Num(e), R16Back(back)))
+            ("ignoring its parent's scale, opted in, changed to 0.8 while lifted: dropped at %s, effective %s (want 0.8 and 0.8)%s; %s")
+                :format(R16Num(s), R16Num(e), R16Back(back), flags))
     end)
     SC.opts.keepLiftedScale = held
     for _, f in ipairs({ child, own, top, loose }) do
@@ -2826,9 +2841,29 @@ end
 -- from the one that keeps the lifted size. Otherwise both rules give the same
 -- result, and the run is INCONCLUSIVE (Codex, PR #84): with AltStable#594 the
 -- fade ends at the lifted scale itself, so the step asks for a scale change.
+-- The scale is read AT the drop, not from the last poll: AltStable's close
+-- drops the sheet synchronously, so a change and a close between two polls
+-- (a second apart) would go unseen, and a change undone between them would
+-- look like one (Codex, PR #84). A post-hook on the library's DropScale runs
+-- while the frame is still lifted, just before the reparent: DropRecord looks
+-- it up in lib.impl at call time.
 local function R16Sheet() return rawget(_G, "AltStableSheet") end
+local function R16AtDrop(rec)
+    local w, sheet = R16.sheet, R16Sheet()
+    if not w or type(rec) ~= "table" or rec.frame ~= sheet or type(sheet) ~= "table" then return end
+    w.final = {
+        scale = sheet:GetScale(), eff = sheet:GetEffectiveScale(),
+        recorded = rec.scale, liftedScale = rec.liftedScale,
+        keep = rec.inst and rec.inst.opts and rec.inst.opts.keepLiftedScale == true,
+        owner = rec.inst and tostring(rec.inst.owner),
+    }
+end
 local function R16Arm()
     R16.obs.sheet, R16.sheet = nil, nil
+    if not R16.hooked then
+        hooksecurefunc(lib().impl, "DropScale", function(rec) R16AtDrop(rec) end)
+        R16.hooked = true
+    end
     local cfg = rawget(_G, "AltStableConfig")
     if type(cfg) ~= "table" then
         error("AltStable isn't loaded on this character (no AltStableConfig): Skip this part", 0)
@@ -2844,29 +2879,24 @@ end
 local function R16SheetWait()
     local w, sheet = R16.sheet, R16Sheet()
     if not w then return R16Observe("sheet", false, "not armed") end
-    local rec = type(sheet) == "table" and lib().impl.FindLift(sheet)
-    if rec then
-        w.seen = true
-        w.recorded, w.liftedScale = rec.scale, rec.liftedScale
-        w.keep = rec.inst and rec.inst.opts and rec.inst.opts.keepLiftedScale == true
-        w.owner = rec.inst and tostring(rec.inst.owner)
-        w.last, w.liftedEff = sheet:GetScale(), sheet:GetEffectiveScale()
+    if type(sheet) == "table" and lib().impl.FindLift(sheet) then
         return false, "presenting: change AltStable's scale, then close the sheet"
     end
-    if not w.seen then return false, "waiting for AltStable's presentation" end
+    local f = w.final
+    if not f then return false, "waiting for AltStable's presentation to start and end" end
     if lib().state.owner ~= nil then return false, "the presentation is ending" end
     local s, e = sheet:GetScale(), sheet:GetEffectiveScale()
     local pe = UIParent:GetEffectiveScale()
-    local kept, recorded = w.liftedEff / pe, w.recorded
-    local want = w.keep and kept or recorded
+    local kept, recorded = f.eff / pe, f.recorded
+    local want = f.keep and kept or recorded
     local onParent = sheet:GetParent() == UIParent
-    local changed = w.liftedScale ~= nil and not R16Near(w.last, w.liftedScale)
+    local changed = f.liftedScale ~= nil and not R16Near(f.scale, f.liftedScale)
     local distinct = not R16Near(kept, recorded)
     R16.sheet = nil
     local line = ("lifted by %s, keepLiftedScale %s: dropped at %s (want %s: %s; the other rule %s), effective %s;"
-        .. " lifted at %s, %s while lifted; before the lift %s, back under UIParent %s"):format(tostring(w.owner),
-        tostring(w.keep), R16Num(s), R16Num(want), w.keep and "its lifted size kept" or "the scale recorded at the lift",
-        R16Num(w.keep and recorded or kept), R16Num(e), R16Num(w.liftedScale), R16Num(w.last),
+        .. " lifted at %s, %s at the drop; before the lift %s, back under UIParent %s"):format(tostring(f.owner),
+        tostring(f.keep), R16Num(s), R16Num(want), f.keep and "its lifted size kept" or "the scale recorded at the lift",
+        R16Num(f.keep and recorded or kept), R16Num(e), R16Num(f.liftedScale), R16Num(f.scale),
         w.before and R16Num(w.before) or "(no sheet yet)", tostring(onParent))
     if not (changed and distinct) then
         return R16Observe("sheet", false, "INCONCLUSIVE, the two rules give the same scale ("

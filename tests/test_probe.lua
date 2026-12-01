@@ -1413,6 +1413,19 @@ do
     eq(rec.results[6].check, "FAIL", "r15check 6: a new run with Open skipped: FAIL")
     fp("steps stop")
 end
+-- The saved log keeps 2000 lines (the probe's MAX_LOG) and drops its oldest
+-- tenth past that, which the whole walk now exceeds: before it can, the ERROR
+-- lines are counted and every line checked for a stray | (the client reads
+-- "|x" as an escape and drops it, GlassChat #55), then the log is cleared.
+local loggedErrors, stray = 0, nil
+local function checkpointLog()
+    check(#DB.log < 2000, "the saved log hasn't trimmed before its checkpoint: " .. #DB.log .. " lines")
+    loggedErrors = loggedErrors + logCount("ERROR")
+    for _, l in ipairs(DB.log) do if WoW.StrayPipe(l) then stray = stray or l end end
+    fp("ls clear")
+end
+checkpointLog()
+
 -- The r16 release check (#81): keepLiftedScale, at a UI scale under 1.
 do
     local errs16 = #errors
@@ -1443,6 +1456,8 @@ do
     check(not SC:IsOwner(), "  cleaned up")
     S.Back(); S.Run()
     eq(rec.results[3].check, "PASS", "r16check 3: measured again, every trial passes")
+    check(DB.r16.trials[7]:find("; IsIgnoringParentScale: before the lift true, lifted true, after the drop true", 1, true),
+          "  the ignoring trial reports the flag at each stage (run #599's FAIL)")
     eq(rec.at, 4, "  on Arm")
     -- No AltStable: Arm refuses.
     S.Run()
@@ -1478,7 +1493,7 @@ do
     eq(rec.results[5].check, "PASS", "r16check 5: AltStable's sheet back at the recorded scale")
     check(tostring(rec.results[5].detail):find("lifted by AltStable, keepLiftedScale false: dropped at 1.4000 (want 1.4000"
           .. ": the scale recorded at the lift; the other rule 2.0000)", 1, true), "  saying so")
-    check(tostring(rec.results[5].detail):find("lifted at 0.9800, 1.4000 while lifted; before the lift (no sheet yet)", 1, true),
+    check(tostring(rec.results[5].detail):find("lifted at 0.9800, 1.4000 at the drop; before the lift (no sheet yet)", 1, true),
           "  and what it read")
     eq(rec.status, "done", "the r16check procedure finishes")
     -- A new run, to Arm.
@@ -1504,6 +1519,30 @@ do
     check(tostring(rec.results[5].detail):find("INCONCLUSIVE, the two rules give the same scale (the scale didn't change", 1, true),
           "  INCONCLUSIVE, saying why")
     check(tostring(rec.results[5].detail):find("change AltStable's scale in its Options while presented", 1, true), "  and what to do")
+    -- The scale read at the drop, not at the last poll (Codex, PR #84).
+    local L16 = LibStub("LibShowcase-1.0")
+    local function closeNow(whileLifted, final)
+        sheet:SetScale(1.4)
+        check(AS:Enter(sheet), "  AltStable presents")
+        local lifted = sheet:GetScale()
+        ticks(0.1, 20); S.Poll()
+        if whileLifted then sheet:SetScale(whileLifted); ticks(0.1, 20); S.Poll() end
+        sheet:SetScale(final == "lifted" and lifted or final)
+        AS:Exit("closed")            -- no poll since the last change
+        check(not L16.impl.FindLift(sheet), "  dropped inside Exit, before any poll")
+        untilEnded()
+    end
+    -- Changed and closed between two polls: a PASS, read at the drop.
+    rearm()
+    closeNow(nil, 1.4)
+    eq(rec.results[5].check, "PASS", "r16check 5: changed and closed between two polls: read at the drop")
+    check(tostring(rec.results[5].detail):find("1.4000 at the drop", 1, true), "  the final scale")
+    -- A change a poll saw, undone before the close: both rules agree at the
+    -- drop, INCONCLUSIVE, not a PASS.
+    rearm()
+    closeNow(1.4, "lifted")
+    eq(rec.results[5].check, "FAIL", "r16check 5: a change undone before the close: not a pass")
+    check(tostring(rec.results[5].detail):find("INCONCLUSIVE", 1, true), "  INCONCLUSIVE")
     -- A drop that lands on another scale: FAIL. The sheet's own field
     -- shadows its SetScale method, so the drop's write lands at 2.
     rearm()
@@ -1556,13 +1595,10 @@ end
 ------------------------------------------------------------------------------
 -- Nothing went wrong, nothing went to chat, the log clears in place
 ------------------------------------------------------------------------------
-eq(logCount("ERROR"), expectedErrors, "no command or step logged an error but the refusals on purpose")
+checkpointLog()
+eq(loggedErrors, expectedErrors, "no command or step logged an error but the refusals on purpose")
 eq(#errors, expectedErrors, "nothing else reached the error handler" .. (errors[2] and (": " .. errors[2]) or ""))
 eq(#WoW.chat, 0, "nothing went to chat" .. (WoW.chat[1] and (": " .. WoW.chat[1]) or ""))
--- The client reads "|x" as an escape and drops it (GlassChat #55): no line
--- the probe saved has a stray one (its help lines included).
-local stray
-for _, l in ipairs(DB.log) do if WoW.StrayPipe(l) then stray = stray or l end end
 eq(stray, nil, "no stray | in any saved line")
 local log = DB.log
 fp("ls clear")
