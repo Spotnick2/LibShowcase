@@ -53,6 +53,10 @@
 --   r15check  the r15 release check (#75): castAware on a following style
 --             writes no view (SaveView counted), the cast swing, the exit
 --             following; Portal Roulette's own cast; Never's one save
+--   r16check  the r16 release check (#81): keepLiftedScale's drop on the
+--             probe's own hidden frames at the player's UI scale (automatic),
+--             then AltStable's sheet, which doesn't opt in, back at its
+--             recorded scale after a presentation
 --   release   the r10 release check: female framing, the orbit at another
 --             turn speed, a later combat-start handler refused, a 90 s
 --             countdown, a presentation in gamepad mode
@@ -2676,6 +2680,198 @@ Probe:Steps("r15check", {
     { text = "Set Camera Following Style back to Only when moving.", button = "Done",
       run = function() R15Style("4"); return SVCall("SetView", 2) end },
 })
+
+-- 25. The r16 release check (#81, MINOR 16): keepLiftedScale. Part 1,
+-- automatic, on hidden probe frames: the drop's rule at the player's UI scale
+-- and under a probe parent at 0.64, and the two premises it rests on (a
+-- parentless frame's effective scale is its own scale; so is that of a frame
+-- that ignores its parent's scale, under any parent). Part 2: AltStable's
+-- sheet, a consumer that doesn't opt in, opened and closed in presentation
+-- mode with MINOR 16 running: it must come back at the scale recorded at the
+-- lift, not divided by the UI scale (why the option is opt-in). In a function
+-- of its own, called once: the main chunk is at Lua 5.1's 200 locals, and a
+-- do-block's locals still count there.
+do (function()
+local R16 = { obs = {} }
+local function R16Saved()
+    LibShowcaseProbeDB.r16 = type(LibShowcaseProbeDB.r16) == "table" and LibShowcaseProbeDB.r16 or {}
+    return LibShowcaseProbeDB.r16
+end
+local function R16Check(key)
+    return function()
+        local v = R16.obs[key]
+        if not v then return false, key .. ": not observed (Done before it was read)" end
+        return v[1], v[2]
+    end
+end
+local function R16Observe(key, ok, line, prefix)
+    R16.obs[key] = { ok, line }
+    R16Saved()[key] = { ok = ok, line = line }
+    say((prefix or "  ") .. "r16check " .. line)
+    return true, line
+end
+-- GetScale is a float the client may round: equal to 1e-4, relative.
+local function R16Near(a, b)
+    return type(a) == "number" and type(b) == "number" and math.abs(a - b) <= 1e-4 * math.max(1, math.abs(b))
+end
+local function R16Num(v) return type(v) == "number" and ("%.4f"):format(v) or tostring(v) end
+
+local function R16Start()
+    LibShowcaseProbeDB.r16, R16.obs, R16.sheet = {}, {}, nil
+    local minor = select(2, LibStub:GetLibrary("LibShowcase-1.0"))
+    if (tonumber(minor) or 0) < 16 then
+        error(("the loaded library is MINOR %s; this check needs 16 (deploy this checkout), then Retry"):format(tostring(minor)), 0)
+    end
+    local line = ("MINOR %s, UIParent's effective scale %s"):format(tostring(minor), R16Num(UIParent:GetEffectiveScale()))
+    say("== r16check " .. line)
+    return true, line
+end
+
+-- The probe's own frames, made once and hidden: nothing to see.
+local function R16Frames()
+    if not R16.parent then
+        R16.parent = CreateFrame("Frame", nil, UIParent)
+        R16.parent:Hide()
+        R16.child = CreateFrame("Frame", nil, R16.parent)
+        R16.own = CreateFrame("Frame", nil, R16.parent)
+        R16.top = CreateFrame("Frame", nil, UIParent)
+        R16.top:Hide()
+        R16.loose = CreateFrame("Frame")
+        R16.loose:Hide()
+    end
+    R16.parent:SetScale(0.64)
+    R16.own:SetIgnoreParentScale(true)
+    return R16.parent, R16.child, R16.own, R16.top, R16.loose
+end
+
+-- One trial: set the frame's scale, lift it, maybe change it, drop it.
+-- Returns the scale and effective scale after the drop, the effective scale
+-- just before it and while lifted, and the scale read back before the lift.
+local function R16Trial(frame, start, keep, change)
+    frame:SetScale(start)
+    local read = frame:GetScale()
+    SC.opts.keepLiftedScale = keep
+    local ok, why = SC:Lift(frame)
+    if not ok then error("Lift refused: " .. tostring(why), 0) end
+    local lifted = frame:GetEffectiveScale()
+    if change then frame:SetScale(change) end
+    local before = frame:GetEffectiveScale()
+    SC:Drop(frame)
+    return frame:GetScale(), frame:GetEffectiveScale(), before, lifted, read
+end
+
+local function R16Measure()
+    R16.obs.rule = nil
+    if InCombatLockdown() then error("in combat: wait for it to end, then Retry", 0) end
+    if lib().state.owner ~= nil then error("a presentation or a lift is under way (another addon's?): close it, then Retry", 0) end
+    local parent, child, own, top, loose = R16Frames()
+    local ui = UIParent:GetEffectiveScale()
+    local pe = parent:GetEffectiveScale()
+    local held = SC.opts.keepLiftedScale
+    local lines, failed = {}, 0
+    local function trial(ok, text)
+        lines[#lines + 1] = (ok and "PASS " or "FAIL ") .. text
+        R16Saved().trials = lines
+        say("  r16check " .. lines[#lines])
+        if not ok then failed = failed + 1 end
+    end
+    local done, err = pcall(function()
+        loose:SetScale(0.7)
+        trial(R16Near(loose:GetEffectiveScale(), 0.7),
+            ("a parentless frame at 0.7: effective %s (want 0.7)"):format(R16Num(loose:GetEffectiveScale())))
+        own:SetScale(0.9)
+        trial(R16Near(own:GetEffectiveScale(), 0.9),
+            ("ignoring its parent's scale, under a parent at effective %s: effective %s (want 0.9)"):format(R16Num(pe),
+                R16Num(own:GetEffectiveScale())))
+        -- Unchanged: exactly the scale read before the lift (the recorded
+        -- one), so liftedScale's read-back matched what the client holds.
+        local s, e, _, lifted, read = R16Trial(child, 0.8, true, nil)
+        trial(R16Near(lifted, 0.8 * pe) and s == read,
+            ("opted in, unchanged: lifted at effective %s (want %s), dropped at %s (want exactly %s, read before the lift)")
+                :format(R16Num(lifted), R16Num(0.8 * pe), tostring(s), tostring(read)))
+        s, e = R16Trial(child, 0.8, true, 1.25 * pe)
+        trial(R16Near(s, 1.25) and R16Near(e, 1.25 * pe),
+            ("opted in, changed while lifted, under the 0.64 parent: dropped at %s (want 1.25), effective %s (want %s)")
+                :format(R16Num(s), R16Num(e), R16Num(1.25 * pe)))
+        s, e = R16Trial(top, 1, true, 1.25 * ui)
+        trial(R16Near(s, 1.25) and R16Near(e, 1.25 * ui),
+            ("opted in, changed while lifted, under UIParent at %s: dropped at %s (want 1.25), effective %s (want %s)")
+                :format(R16Num(ui), R16Num(s), R16Num(e), R16Num(1.25 * ui)))
+        s = R16Trial(child, 0.8, false, 1.25 * pe)
+        trial(R16Near(s, 0.8), ("not opted in, changed while lifted: dropped at %s (want 0.8, the recorded scale)"):format(R16Num(s)))
+        s, e = R16Trial(own, 0.9, true, 0.8)
+        trial(R16Near(s, 0.8) and R16Near(e, 0.8),
+            ("ignoring its parent's scale, opted in, changed to 0.8 while lifted: dropped at %s, effective %s (want 0.8 and 0.8)")
+                :format(R16Num(s), R16Num(e)))
+    end)
+    SC.opts.keepLiftedScale = held
+    for _, f in ipairs({ child, own, top, loose }) do
+        if SC:IsLifted(f) then SC:Drop(f) end
+    end
+    if not done then error(err, 0) end
+    return R16Observe("rule", failed == 0,
+        ("%d of %d trials passed (UIParent's effective scale %s)"):format(#lines - failed, #lines, R16Num(ui)), "== ")
+end
+
+-- Part 2: AltStable's sheet. Arm notes nothing yet; the wait step watches
+-- for the sheet's lift, keeps its record's values while it lasts, then reads
+-- the scale once the lift is gone and the lease free.
+local function R16Sheet() return rawget(_G, "AltStableSheet") end
+local function R16Arm()
+    R16.obs.sheet, R16.sheet = nil, nil
+    local sheet = R16Sheet()
+    if type(sheet) ~= "table" or not sheet.GetScale then
+        error("no AltStableSheet: AltStable isn't loaded on this character (Skip this part)", 0)
+    end
+    if lib().impl.FindLift(sheet) then error("the sheet is lifted already: close it, then Arm", 0) end
+    R16.sheet = { before = sheet:GetScale() }
+    local cfg = rawget(_G, "AltStableConfig")
+    local line = ("armed: the sheet's scale %s, AltStable's setting %s"):format(R16Num(R16.sheet.before),
+        R16Num(type(cfg) == "table" and cfg.scale or nil))
+    say("== r16check " .. line)
+    return true, line
+end
+local function R16SheetWait()
+    local w, sheet = R16.sheet, R16Sheet()
+    if not w then return R16Observe("sheet", false, "not armed") end
+    local rec = lib().impl.FindLift(sheet)
+    if rec then
+        w.seen = true
+        w.recorded, w.keep = rec.scale, rec.inst and rec.inst.opts and rec.inst.opts.keepLiftedScale == true
+        w.owner = rec.inst and tostring(rec.inst.owner)
+        w.liftedEff = sheet:GetEffectiveScale()
+        return false, "presenting: close the sheet when it has settled"
+    end
+    if not w.seen then return false, "waiting for AltStable's presentation" end
+    if lib().state.owner ~= nil then return false, "the presentation is ending" end
+    local s, e = sheet:GetScale(), sheet:GetEffectiveScale()
+    local pe = UIParent:GetEffectiveScale()
+    local want = w.keep and w.liftedEff / pe or w.recorded
+    local onParent = sheet:GetParent() == UIParent
+    R16.sheet = nil
+    return R16Observe("sheet", onParent and R16Near(s, want),
+        ("lifted by %s, keepLiftedScale %s: dropped at %s (want %s: %s), effective %s; before the lift %s, back under UIParent %s")
+            :format(tostring(w.owner), tostring(w.keep), R16Num(s), R16Num(want),
+                w.keep and "its lifted size kept" or "the scale recorded at the lift",
+                R16Num(e), R16Num(w.before), tostring(onParent)))
+end
+local function R16LeaveSheet(outcome) if outcome ~= "back" then R16.sheet = nil end end
+
+Probe:Steps("r16check", {
+    title = "The r16 release check: keepLiftedScale (#81)",
+    { text = "Out of combat, nothing presented. Two parts. 1) Automatic: the probe lifts and drops a few hidden frames"
+        .. " of its own at your UI scale; nothing shows. 2) AltStable's sheet in presentation mode: once it ends,"
+        .. " the sheet should be back at the scale it had when it was lifted." },
+    { text = "Checking the library.", auto = true, run = R16Start },
+    { text = "Measuring the drop's scale on the probe's own frames.", auto = true, run = R16Measure,
+      check = R16Check("rule") },
+    { text = "Arm, then open AltStable's sheet with its presentation mode on (the game UI hides). Let it settle,"
+        .. " then close it. (No AltStable on this character: Skip this and the next two.)",
+      button = "Arm", run = R16Arm },
+    { text = "Waiting for AltStable's presentation to start and end.", timeout = 300, wait = R16SheetWait,
+      check = R16Check("sheet"), leave = R16LeaveSheet },
+})
+end)() end
 
 ----------------------------------------------------------------------------
 -- Load

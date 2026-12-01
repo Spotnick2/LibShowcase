@@ -1413,6 +1413,96 @@ do
     eq(rec.results[6].check, "FAIL", "r15check 6: a new run with Open skipped: FAIL")
     fp("steps stop")
 end
+-- The r16 release check (#81): keepLiftedScale, at a UI scale under 1.
+do
+    local errs16 = #errors
+    UIParent:SetScale(0.7)
+    fp("steps ls r16check")
+    rec = record("r16check")
+    S.Next()
+    local loaded = select(2, LibStub:GetLibrary("LibShowcase-1.0"))
+    check(tostring(rec.results[2].detail):find("MINOR " .. loaded .. ", UIParent's effective scale 0.7000", 1, true),
+          "r16check 2: the start read")
+    eq(rec.results[3].check, "PASS", "r16check 3: every trial of the drop's rule passes")
+    check(tostring(rec.results[3].detail):find("7 of 7 trials passed", 1, true), "  all seven")
+    eq(#DB.r16.trials, 7, "  each trial saved")
+    eq(SC.opts.keepLiftedScale, false, "  keepLiftedScale back off")
+    check(not SC:IsOwner(), "  nothing left lifted, the lease free")
+    eq(rec.at, 4, "  on Arm")
+    -- No AltStable: Arm refuses.
+    S.Run()
+    eq(rec.at, 4, "r16check 4: Arm refused without AltStable's sheet")
+    check(logHas("no AltStableSheet"), "  saying why")
+    -- AltStable before #594, not opted in: its fade ends on its scale alone
+    -- while the sheet is lifted; the drop puts back the recorded 1.4.
+    local sheet = CreateFrame("Frame", "AltStableSheet", UIParent)
+    rawset(_G, "AltStableSheet", sheet)
+    rawset(_G, "AltStableConfig", { scale = 1.4 })
+    sheet:SetScale(1.4)
+    local AS = LibStub("LibShowcase-1.0"):New({ owner = "AltStable" })
+    local function present(beforeExit)
+        sheet:SetScale(1.4)          -- at rest under UIParent
+        check(AS:Enter(sheet), "  AltStable presents")
+        S.Poll()
+        sheet:SetScale(1.4)          -- the opening fade's end, unaware of the lift
+        ticks(0.1, 20); S.Poll()
+        if beforeExit then beforeExit() end
+        AS:Exit("closed")
+        untilEnded()
+        sheet.SetScale = nil
+    end
+    S.Run()   -- Arm
+    eq(rec.at, 5, "r16check 4: armed")
+    present()
+    eq(rec.results[5].check, "PASS", "r16check 5: AltStable's sheet back at the recorded scale")
+    check(tostring(rec.results[5].detail):find("lifted by AltStable, keepLiftedScale false: dropped at 1.4000 (want 1.4000", 1, true),
+          "  saying so")
+    eq(rec.status, "done", "the r16check procedure finishes")
+    -- A new run, to Arm.
+    local function rearm()
+        fp("steps ls r16check")
+        rec = record("r16check")
+        S.Next(); S.Run()
+        eq(rec.at, 5, "  armed again")
+    end
+    -- Opted in: the lifted size is the target.
+    rearm()
+    AS.opts.keepLiftedScale = true
+    present()
+    eq(rec.results[5].check, "PASS", "r16check 5: opted in, the lifted size kept")
+    check(tostring(rec.results[5].detail):find("keepLiftedScale true: dropped at 2.0000 (want 2.0000", 1, true),
+          "  1.4 over 0.7")
+    AS.opts.keepLiftedScale = false
+    -- A drop that lands on another scale: FAIL. The sheet's own field
+    -- shadows its SetScale method, so the drop's write lands at 2.
+    rearm()
+    present(function()
+        local method = getmetatable(sheet).__index.SetScale
+        sheet.SetScale = function(self) return method(self, 2) end
+    end)
+    eq(rec.results[5].check, "FAIL", "r16check 5: a sheet not at the recorded scale: FAIL")
+    -- Arm, then nothing presented: the wait doesn't pass on its own.
+    rearm()
+    ticks(0.1, 10); S.Poll()
+    eq(rec.at, 5, "r16check 5: still waiting without a presentation")
+    eq(#errors - errs16, 1, "  one refusal, on purpose")
+    -- Below MINOR 16: the start refuses.
+    local realGet = LibStub.GetLibrary
+    LibStub.GetLibrary = function(self, major, silent)
+        local L, m = realGet(self, major, silent)
+        if major == "LibShowcase-1.0" then return L, 15 end
+        return L, m
+    end
+    fp("steps ls r16check")
+    rec = record("r16check")
+    S.Next()
+    eq(rec.at, 2, "r16check 2: refused under MINOR 16")
+    check(logHas("the loaded library is MINOR 15; this check needs 16"), "  saying why")
+    LibStub.GetLibrary = realGet
+    fp("steps stop")
+    rawset(_G, "AltStableSheet", nil); rawset(_G, "AltStableConfig", nil)
+    UIParent:SetScale(1)
+end
 -- Below MINOR 14: the start refuses.
 do
     local realGet = LibStub.GetLibrary
