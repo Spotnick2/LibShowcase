@@ -26,7 +26,7 @@ local SC = LibStub("LibShowcase-1.0"):New(opts)   -- colon; a dot call errors
 | `SC:Acquire()` / `SC:Release()` | Hold the lease without a camera (a camera-OFF consumer); `Release` restores everything first. |
 | `SC:HideGameUI(anchor?)` / `SC:RestoreGameUI()` | `SetUIVisibility(false/true)`, lifting `anchor` and GameTooltip. Restoring drops every lift. `HideGameUI` returns `false, "combat" \| "unsupported" \| "busy" \| "dialog"` (a Blizzard dialog is up: the UI stays up). With the UI already hidden, it only lifts `anchor`. `Enter` hides the UI the same way, and presents with the UI up when it can't (check `IsGameUIHidden()`). |
 | `SC:IsGameUIHidden()` | Whether the library has the UI hidden (shared truth, any owner). |
-| `SC:Lift(frame, strata?)` / `SC:Drop(frame)` / `SC:IsLifted(frame)` | Take one of the consumer's **own** frames out from under UIParent (scale compensated, idempotent) and put it back. Never a Blizzard frame (a StaticPopup above all: see Blizzard dialogs). The library itself lifts GameTooltip (inherited from AltStable; measured not to taint it: Guarantees). |
+| `SC:Lift(frame, strata?)` / `SC:Drop(frame)` / `SC:IsLifted(frame)` | Take one of the consumer's **own** frames out from under UIParent (scale compensated, idempotent) and put it back (the recorded scale; with `keepLiftedScale`, a scale changed while lifted is kept: MINOR 16, #81, Guarantees). Never a Blizzard frame (a StaticPopup above all: see Blizzard dialogs). The library itself lifts GameTooltip (inherited from AltStable; measured not to taint it: Guarantees). |
 | `SC:LiftPopup(dialog)` | "Reveal for a dialog": while this instance holds the lease with the UI hidden, brings the game UI back as a dialog appearing does (Guarantees). Returns the dialog **untouched**; does nothing otherwise. |
 | `SC:DropPopup(dialog)` | A no-op, kept for API stability. |
 
@@ -66,6 +66,7 @@ which `Enter` reads (and clamps, to AltStable's ranges) each time.
 | `pitchLimit` | nil | `ConsoleExec("pitchlimit N")`, `pitchlimit 88` on restore |
 | `viewBlendStyle` | nil | `cameraViewBlendStyle` |
 | `hideWorldNames` | false | MINOR 4: world name text off while the showcase is up (Guarantees, World names) |
+| `keepLiftedScale` | false | MINOR 16 (#81): a frame this instance lifted whose scale changed while lifted keeps its size on screen when dropped, instead of getting the lift-time scale back. Set the scale while lifted in lifted terms (times `UIParent:GetEffectiveScale()`). Read at each drop. Never GameTooltip (Guarantees, The scale a drop puts back) |
 
 ## One owner: the lease
 
@@ -266,6 +267,26 @@ owner.
   WowTestKit's probe (`/fp steps tk reparent`, WowTestKit #99): `OnShow` / `OnHide` fire on a
   visibility change only, children first, under an Alt+Z-hidden `UIParent` too; the level rule
   held raised and lowered, children one above.
+- **The scale a drop puts back** (MINOR 16, #81). `Lift` sets the frame's scale to the
+  effective scale it had under its parent, so its size on screen doesn't change, and reads back
+  what it holds (`liftedScale`). A drop puts back the scale recorded at the lift, as every copy
+  before MINOR 16 did, so a scale the consumer changed while lifted is lost at the drop. With
+  **`keepLiftedScale`** (opt-in), a drop that finds another scale than `liftedScale` (the
+  consumer changed it while lifted: AltStable's scale from Options, AltStable#593) sets the scale
+  that keeps the frame's current size under the old parent: `GetEffectiveScale()` read while
+  still lifted, over the parent's (no parent: the scale it has). A consumer that opts in sets
+  its scale while lifted in lifted terms: its scale times `UIParent:GetEffectiveScale()`, as
+  AltStable#594 does.
+  - **Why opt-in:** a consumer that sets its scale unaware of the lift writes a scale meant for
+    under UIParent, which the drop would divide by the UI scale. AltStable before #594 ends its
+    opening fade on its scale alone, while lifted, at every open in presentation mode; with
+    another addon's MINOR 16 loaded (the newest copy runs), its sheet would come back at its scale
+    divided by the UI scale: about 1.55 times too big at the owner's (AltStable#593).
+  - **Only when the scale changed:** a UI scale changed while lifted, the frame left alone, still
+    gets the recorded scale; dividing would change the frame's own.
+  - **GameTooltip** (the library's own lift) always gets the recorded scale: other addons set its
+    scale unaware of the lift, in UIParent's terms (Leatrix Plus, Titan Panel, GRM).
+  - A record an older copy made has no `liftedScale` and gets the recorded scale.
 - **Escape/Alt+Z** with the UI hidden: a `hooksecurefunc("SetUIVisibility")` hook calls
   `onForcedExit("ui-shown")`; if the consumer does not exit, the library does.
 - **Logout, loading screens:** `PLAYER_LOGOUT` and `PLAYER_ENTERING_WORLD` restore everything.

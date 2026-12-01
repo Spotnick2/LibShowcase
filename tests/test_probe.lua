@@ -1316,7 +1316,9 @@ do
     fp("steps ls r15check")
     rec = record("r15check")
     S.Next()
-    check(tostring(rec.results[2].detail):find("MINOR 15, Only when moving, on cameraView 3", 1, true), "r15check 2: the start read")
+    local loaded = select(2, LibStub:GetLibrary("LibShowcase-1.0"))   -- 15 or later (#81: 16)
+    check(tostring(rec.results[2].detail):find("MINOR " .. loaded .. ", Only when moving, on cameraView 3", 1, true),
+          "r15check 2: the start read")
     S.Run()
     check(SC:IsActive() and SC.opts.castAware, "r15check 3: presenting, castAware on")
     ticks(0.1, 20)
