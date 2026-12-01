@@ -129,9 +129,9 @@ Plain Lua 5.1, modelled on LibGlass's harness. The test scaffolding is WowTestKi
 hands off to the kit's runner (`luac -p` on the XML's files and the tests, then every
 `tests\test_*.lua`). `tests\kit.lua`, `kit.ps1` and `fetch_kit.sh` are the kit's bootstrap
 copies: never edit them here. A kit need is an issue on the kit, worked around in
-`tests\wow_stubs.lua` with a `-- WowTestKit #N:` comment meanwhile (today #126,
-`SetIgnoreParentScale` and `GetEffectiveScale` honouring it; the one before, #99, `SetParent`'s
-scripts and level, went into the kit, measured, at the pin's `38188ef`).
+`tests\wow_stubs.lua` with a `-- WowTestKit #N:` comment meanwhile (none today; the last, #126,
+`SetIgnoreParentScale` and `GetEffectiveScale` honouring it, went into the kit at the pin's
+`3e60453`).
 `tests\run.ps1 -KitDev` runs against the `..\WowTestKit` working copy instead of the pin. The
 repo has no CI.
 
