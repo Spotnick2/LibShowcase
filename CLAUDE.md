@@ -12,7 +12,9 @@ takes PortalRoulette's `Camera/CameraMode.lua` extras as opt-in options.
 Players never install it: each addon embeds a copy under `Libs\LibShowcase-1.0\` through
 `.pkgmeta` externals, and LibStub runs the newest copy loaded.
 
-**Status (2026-11-22): `r15` released** (MINOR 15, annotated tag on `4f33c51`: no camera view
+**Status (2026-12-01): `r16` released** (MINOR 16, annotated tag on `b91e340`: opt-in
+`keepLiftedScale`, a frame's scale changed while lifted kept at the drop, #81, checked in game by
+`r16check`, #83. r15 on `4f33c51`: no camera view
 written on a style that follows, the player's camera saved only on Never, castAware casts take the
 reset swing, #75. r14 on `6ac0fca`: with castAware
 the exit doesn't end on its slot, view 4, which stops following once written, #72; castAware
@@ -24,9 +26,9 @@ countdowns, orbit speed, female framing, combat start, gamepad mode, #42, #40, #
 #54; MINOR 5 to 9 were never tagged on their own. r4 on `195d714`, opt-in `hideWorldNames`,
 #14/#15; r3 on `283914d`; r1 and r2 were never tagged), public at
 github.com/Spotnick2/LibShowcase (it must stay **public**: the packager clones externals
-anonymously). MIT. Consumers (the `.pkgmeta` pin in their last release): **AltStable**
-(`tag: r10`; its `main` pins r12), **PortalRoulette** (`tag: r14`, v1.2.2) and
-**123** (`tag: r4`, `NEEDS_MINOR = 4`: it uses `hideWorldNames`; r12 is Spotnick2/123#64). `docs/DESIGN.md` is the design. Work goes through GitHub issues and pull
+anonymously). MIT. Consumers (the `.pkgmeta` pin in their last release, and on `main`, as of
+2026-12-01): **AltStable** (`tag: r15`, v1.18.0; to opt into `keepLiftedScale` with AltStable#594),
+**PortalRoulette** (`tag: r15`, v1.4.0) and **123** (`tag: r15`, v1.0.0). `docs/DESIGN.md` is the design. Work goes through GitHub issues and pull
 requests here.
 
 ## Layout
@@ -112,7 +114,7 @@ into every addon in the client whose embedded copy has the same MINOR (`Tools\de
 at an equal MINOR LibStub keeps the first copy loaded, so a dev copy from an earlier commit runs
 instead of the probe's (#83: AltStable's stale MINOR 16 ran in runs #599 and #601). After tagging: freeze the release,
 whole, as `tests/fixtures/LibShowcase-rN/` and add N to `RELEASES` in `tests/test_upgrade.lua`
-(r3: #10; r4: #16; r10: #60; r12: #65; r14: #74; r15: #79), and publish a GitHub Release for the tag (#13):
+(r3: #10; r4: #16; r10: #60; r12: #65; r14: #74; r15: #79; r16: #85), and publish a GitHub Release for the tag (#13):
 `gh release create rN --verify-tag --latest --title "rN: <what changed>" --notes-file <notes>`.
 The notes are written by hand, not generated: **the MINOR** first, what changed, whether a
 consumer must do anything (nothing / pin `tag: rN` **and raise its `NEEDS_MINOR`** to use what is
