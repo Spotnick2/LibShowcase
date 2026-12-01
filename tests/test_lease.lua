@@ -727,4 +727,108 @@ do
     SC:ForceRestore()
 end
 
+------------------------------------------------------------------------------
+-- The scale a drop puts back (#81). Lift keeps a frame's size on screen; with
+-- keepLiftedScale, so does Drop when something changed the frame's scale while
+-- it was lifted (a consumer's scale setting, AltStable#593). Otherwise it puts
+-- back the scale recorded at the lift, even when the UI scale changed meanwhile.
+------------------------------------------------------------------------------
+do
+    local function near(a, b) return type(a) == "number" and math.abs(a - b) < 1e-9 end
+    local lib = freshLibrary()
+    UIParent:SetScale(0.64)                    -- a UI scale under 1
+
+    -- Without the option (every consumer before MINOR 16): the recorded
+    -- scale, whatever was set while lifted. AltStable before #594 ended its
+    -- opening fade on its scale alone, in UIParent's terms, while lifted.
+    local plain = lib:New({ owner = "Old" })
+    eq(plain.opts.keepLiftedScale, false, "keepLiftedScale is off by default")
+    local w = newWindow(); w:SetScale(0.8)
+    plain:Lift(w)
+    w:SetScale(1.25)
+    plain:Drop(w)
+    eq(w:GetScale(), 0.8, "without keepLiftedScale: the recorded scale, as before MINOR 16")
+
+    local SC = lib:New({ owner = "A", keepLiftedScale = true })
+
+    -- Nothing changed it: the recorded scale, exactly.
+    local f = newWindow(); f:SetScale(0.8)
+    SC:Lift(f)
+    check(f:GetParent() == nil and near(f:GetScale(), 0.8 * 0.64), "lifted: the effective scale it had")
+    SC:Drop(f)
+    eq(f:GetScale(), 0.8, "nothing changed its scale while lifted: the recorded scale")
+
+    -- The consumer changed it while lifted, in lifted terms (AltStable#594
+    -- sets its scale times UIParent's): it keeps its size on screen.
+    SC:Lift(f)
+    f:SetScale(1.25 * 0.64)
+    local onScreen = f:GetEffectiveScale()
+    SC:Drop(f)
+    eq(f:GetParent(), UIParent, "changed while lifted: put back")
+    check(near(f:GetScale(), 1.25), "  at the scale that keeps its size on screen", tostring(f:GetScale()))
+    check(near(f:GetEffectiveScale(), onScreen), "  the same size as lifted", tostring(f:GetEffectiveScale()))
+
+    -- The UI scale changed while lifted, the frame left alone: the recorded
+    -- scale, not one divided by the new UI scale.
+    f:SetScale(0.8)
+    SC:Lift(f)
+    UIParent:SetScale(0.5)
+    SC:Drop(f)
+    eq(f:GetScale(), 0.8, "only the UI scale changed while lifted: the recorded scale")
+    UIParent:SetScale(0.64)
+
+    -- A frame with no parent: the scale it was given while lifted is kept.
+    local loose = CreateFrame("Frame"); loose:SetScale(0.9)
+    SC:Lift(loose)
+    eq(loose:GetScale(), 0.9, "a parentless frame lifted: its own scale")
+    loose:SetScale(1.2)
+    SC:Drop(loose)
+    eq(loose:GetScale(), 1.2, "  changed while lifted: kept")
+
+    -- A frame that ignores its parent's scale: its effective scale is its own
+    -- under UIParent too, so the scale it was given while lifted is kept,
+    -- not divided by UIParent's (Codex, PR #82).
+    local own = newWindow(); own:SetIgnoreParentScale(true); own:SetScale(0.9)
+    eq(own:GetEffectiveScale(), 0.9, "ignoring its parent's scale: its own, under UIParent at 0.64")
+    SC:Lift(own)
+    eq(own:GetScale(), 0.9, "  lifted: unchanged")
+    own:SetScale(0.8)
+    SC:Drop(own)
+    eq(own:GetScale(), 0.8, "  changed while lifted: kept, not divided by UIParent's")
+    eq(own:GetEffectiveScale(), 0.8, "  the same size as lifted")
+
+    -- A record from an older copy (no liftedScale): the recorded scale.
+    SC:Lift(f)
+    lib.state.lifts[1].liftedScale = nil
+    f:SetScale(1.25 * 0.64)
+    SC:Drop(f)
+    eq(f:GetScale(), 0.8, "a record without liftedScale (an older copy's lift): the recorded scale")
+
+    -- GameTooltip, the library's own lift: other addons set its scale without
+    -- knowing it is lifted, so it always gets the recorded scale back.
+    GameTooltip:SetScale(1.1)
+    local win = newWindow()
+    SC:Enter(win)
+    check(GameTooltip:GetParent() == nil and near(GameTooltip:GetScale(), 1.1 * 0.64), "GameTooltip lifted")
+    GameTooltip:SetScale(1.3)                  -- e.g. a tooltip addon's setting, in UIParent's terms
+    SC:ForceRestore("test")
+    eq(GameTooltip:GetParent(), UIParent, "GameTooltip put back")
+    eq(GameTooltip:GetScale(), 1.1, "  at the recorded scale, whatever was set while lifted")
+    win:SetScale(1)
+
+    -- A protected frame changed while lifted, put back after combat: kept
+    -- the same way, read when the drop finally runs.
+    local secure = newWindow(); secure._protected = true; secure:SetScale(0.9)
+    SC:Enter(secure)
+    secure:SetScale(1.5 * 0.64)
+    WoW.combat = true
+    WoW.playerSetUIVisibility(true)
+    SC:ForceRestore("test")
+    eq(secure:GetParent(), nil, "protected, in the lockdown: still lifted")
+    WoW.leaveCombat()
+    eq(secure:GetParent(), UIParent, "PLAYER_REGEN_ENABLED puts it back")
+    check(near(secure:GetScale(), 1.5), "  at the scale that keeps its size on screen", tostring(secure:GetScale()))
+    UIParent:SetScale(1)
+end
+
 done("test_lease")

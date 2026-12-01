@@ -37,7 +37,7 @@
 --   never touches a frame or the camera.
 -- - lib.ready = MINOR is the last line: New refuses a half-loaded copy.
 
-local MAJOR, MINOR = "LibShowcase-1.0", 15
+local MAJOR, MINOR = "LibShowcase-1.0", 16
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end   -- an equal or newer copy is already loaded
 
@@ -211,6 +211,7 @@ lib.defaults.opts = fill(lib.defaults.opts or {}, {
     castAware = false,
     dynamicPitch = false,
     hideWorldNames = false,
+    keepLiftedScale = false,
     salute = false,
 })
 
@@ -224,7 +225,7 @@ lib.defaults.types = fill(lib.defaults.types or {}, {
     anchorStrata = "string", castAware = "boolean", dynamicPitch = "boolean",
     pitchLimit = "number", viewBlendStyle = "number", salute = "boolean",
     onForcedExit = "function", onGameUIShown = "function", debug = "boolean|function",
-    hideWorldNames = "boolean",
+    hideWorldNames = "boolean", keepLiftedScale = "boolean",
 })
 
 local function Clamp(v, minV, maxV, fallback)
@@ -430,7 +431,44 @@ function I.Lift(inst, frame, strata)
     pcall(frame.SetParent, frame, nil)
     if strata then pcall(frame.SetFrameStrata, frame, strata) end
     if type(eff) == "number" then pcall(frame.SetScale, frame, eff) end
+    -- What the lift left it at, read back (the client may round it): a drop
+    -- that finds another scale knows something changed it while lifted (#81).
+    if frame.GetScale then rec.liftedScale = frame:GetScale() end
     return true
+end
+
+-- The scale a dropped frame gets back. The one recorded at the lift, unless
+-- the lifting instance has keepLiftedScale (#81) and something changed the
+-- frame's scale while it was lifted (its own scale setting): then the one that
+-- keeps its size on screen under the old parent, as Lift kept it the other
+-- way. Opt-in: a consumer that sets its scale unaware of the lift (AltStable
+-- before #594, whose opening fade ended on its scale alone) writes a scale
+-- meant for under UIParent, which this would divide. Not when nothing changed
+-- it either: a UI scale changed meanwhile would then change the frame's own.
+-- Read before the reparent, while the effective scale is the lifted one. A
+-- record from an older copy has no liftedScale and gets the recorded scale.
+-- GameTooltip (the library's own lift) always gets the recorded scale: other
+-- addons set its scale unaware of the lift (Leatrix Plus, Titan Panel, GRM).
+function I.DropScale(rec)
+    local frame, scale = rec.frame, rec.scale or 1
+    local opts = rec.inst and rec.inst.opts
+    if not (opts and opts.keepLiftedScale == true)
+       or rec.liftedScale == nil or frame == GameTooltip
+       or not frame.GetScale or frame:GetScale() == rec.liftedScale then
+        return scale
+    end
+    local eff = frame.GetEffectiveScale and frame:GetEffectiveScale()
+    -- No parent, or a frame that ignores its parent's scale (its effective
+    -- scale is its own under any parent): keep the scale it has (Codex, PR #82).
+    local pe = 1
+    local ignores = frame.IsIgnoringParentScale and frame:IsIgnoringParentScale()
+    if rec.parent and not ignores then
+        pe = rec.parent.GetEffectiveScale and rec.parent:GetEffectiveScale()
+    end
+    if type(eff) == "number" and eff > 0 and type(pe) == "number" and pe > 0 then
+        return eff / pe
+    end
+    return scale
 end
 
 -- Put one record back. A protected frame in combat KEEPS its record and is
@@ -446,6 +484,7 @@ function I.DropRecord(rec)
     end
     local _, i = I.FindLift(frame)
     if not i then return true end
+    local scale = I.DropScale(rec)                -- while still lifted
     table.remove(st.lifts, i)
     local ok = pcall(frame.SetParent, frame, rec.parent)
     if not ok then
@@ -453,7 +492,7 @@ function I.DropRecord(rec)
         rec.deferred = true
         return false
     end
-    pcall(frame.SetScale, frame, rec.scale or 1)
+    pcall(frame.SetScale, frame, scale)
     if rec.strata then pcall(frame.SetFrameStrata, frame, rec.strata) end
     if rec.level then pcall(frame.SetFrameLevel, frame, rec.level) end
     return true
