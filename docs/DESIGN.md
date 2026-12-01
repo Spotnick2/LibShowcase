@@ -288,6 +288,15 @@ owner.
   - **GameTooltip** (the library's own lift) always gets the recorded scale: other addons set its
     scale unaware of the lift, in UIParent's terms (Leatrix Plus, Titan Panel, GRM).
   - A record an older copy made has no `liftedScale` and gets the recorded scale.
+  - **MEASURED 71139** (`/fp steps ls r16check`, run #603, 2026-12-01, UIParent's effective scale
+    0.64): a parentless frame's effective scale is its own; so is that of a frame that ignores its
+    parent's scale, under a parent at 0.4096, and `IsIgnoringParentScale()` stays true while it
+    has no parent. Opted in, a scale changed while lifted kept the size on screen under that parent
+    and under UIParent; unchanged, the drop put back exactly the scale read before the lift
+    (`0.80000001192093`); not opted in, the recorded scale. AltStable's sheet (not opted in),
+    changed in its Options while presented from 0.8 to 0.64 (a scale of 1.25 to 1.0), came back at
+    the recorded 1.25. Runs #599 and #601 measured AltStable's stale MINOR 16 instead (CLAUDE.md,
+    Releasing).
 - **Escape/Alt+Z** with the UI hidden: a `hooksecurefunc("SetUIVisibility")` hook calls
   `onForcedExit("ui-shown")`; if the consumer does not exit, the library does.
 - **Logout, loading screens:** `PLAYER_LOGOUT` and `PLAYER_ENTERING_WORLD` restore everything.
