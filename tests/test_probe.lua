@@ -1413,6 +1413,167 @@ do
     eq(rec.results[6].check, "FAIL", "r15check 6: a new run with Open skipped: FAIL")
     fp("steps stop")
 end
+-- The saved log keeps 2000 lines (the probe's MAX_LOG) and drops its oldest
+-- tenth past that, which the whole walk now exceeds: before it can, the ERROR
+-- lines are counted and every line checked for a stray | (the client reads
+-- "|x" as an escape and drops it, GlassChat #55), then the log is cleared.
+local loggedErrors, stray = 0, nil
+local function checkpointLog()
+    check(#DB.log < 2000, "the saved log hasn't trimmed before its checkpoint: " .. #DB.log .. " lines")
+    loggedErrors = loggedErrors + logCount("ERROR")
+    for _, l in ipairs(DB.log) do if WoW.StrayPipe(l) then stray = stray or l end end
+    fp("ls clear")
+end
+checkpointLog()
+
+-- The r16 release check (#81): keepLiftedScale, at a UI scale under 1.
+do
+    local errs16 = #errors
+    UIParent:SetScale(0.7)
+    fp("steps ls r16check")
+    rec = record("r16check")
+    S.Next()
+    local loaded = select(2, LibStub:GetLibrary("LibShowcase-1.0"))
+    check(tostring(rec.results[2].detail):find("MINOR " .. loaded .. ", UIParent's effective scale 0.7000", 1, true),
+          "r16check 2: the start read")
+    eq(rec.results[3].check, "PASS", "r16check 3: every trial of the drop's rule passes")
+    check(tostring(rec.results[3].detail):find("7 of 7 trials passed", 1, true), "  all seven")
+    eq(#DB.r16.trials, 7, "  each trial saved")
+    eq(SC.opts.keepLiftedScale, false, "  keepLiftedScale back off")
+    check(not SC:IsOwner(), "  nothing left lifted, the lease free")
+    -- A drop refused (left lifted): those trials FAIL, though a frame already
+    -- at the wanted scale reads it (Codex, PR #84).
+    S.Back()
+    SC.Drop = function() return false end
+    S.Run()
+    SC.Drop = nil
+    local L = LibStub("LibShowcase-1.0")
+    L.impl.DropAll(); L.impl.MaybeRelease()
+    eq(rec.results[3].check, "FAIL", "r16check 3: drops refused: FAIL")
+    check(tostring(rec.results[3].detail):find("2 of 7 trials passed", 1, true), "  only the two premises pass")
+    check(DB.r16.trials[7]:find("^FAIL ignoring its parent's scale") and DB.r16.trials[7]:find("NOT PUT BACK", 1, true),
+          "  the trial whose values would pass says why it doesn't")
+    check(not SC:IsOwner(), "  cleaned up")
+    S.Back(); S.Run()
+    eq(rec.results[3].check, "PASS", "r16check 3: measured again, every trial passes")
+    check(DB.r16.trials[7]:find("; IsIgnoringParentScale: before the lift true, lifted true, after the drop true", 1, true),
+          "  the ignoring trial reports the flag at each stage (run #599's FAIL)")
+    eq(rec.at, 4, "  on Arm")
+    -- No AltStable: Arm refuses.
+    S.Run()
+    eq(rec.at, 4, "r16check 4: Arm refused without AltStable")
+    check(logHas("AltStable isn't loaded on this character"), "  saying why")
+    -- AltStable loaded, its sheet not made yet (a fresh login): Arm works,
+    -- and the sheet is found when it first appears (Codex, PR #84).
+    rawset(_G, "AltStableConfig", { scale = 1.4 })
+    S.Run()
+    eq(rec.at, 5, "r16check 4: armed before the sheet exists")
+    check(tostring(rec.results[4].detail):find("(no sheet yet), AltStable's setting 1.4000", 1, true), "  saying so")
+    ticks(0.1, 5); S.Poll()
+    eq(rec.at, 5, "  waiting, no sheet")
+    local sheet = CreateFrame("Frame", "AltStableSheet", UIParent)
+    rawset(_G, "AltStableSheet", sheet)
+    local AS = LibStub("LibShowcase-1.0"):New({ owner = "AltStable" })
+    -- `whileLifted`: the scale AltStable sets once lifted (its fade's end,
+    -- or its Options), nil to leave the lifted one.
+    local function present(whileLifted, beforeExit)
+        sheet:SetScale(1.4)          -- at rest under UIParent
+        check(AS:Enter(sheet), "  AltStable presents")
+        S.Poll()
+        if whileLifted then sheet:SetScale(whileLifted) end
+        ticks(0.1, 20); S.Poll()
+        if beforeExit then beforeExit() end
+        AS:Exit("closed")
+        untilEnded()
+        sheet.SetScale = nil
+    end
+    -- Not opted in, the scale changed while lifted (AltStable before #594:
+    -- the fade ends on its setting alone): the recorded 1.4 comes back.
+    present(1.4)
+    eq(rec.results[5].check, "PASS", "r16check 5: AltStable's sheet back at the recorded scale")
+    check(tostring(rec.results[5].detail):find("lifted by AltStable, keepLiftedScale false: dropped at 1.4000 (want 1.4000"
+          .. ": the scale recorded at the lift; the other rule 2.0000)", 1, true), "  saying so")
+    check(tostring(rec.results[5].detail):find("lifted at 0.9800, 1.4000 at the drop; before the lift (no sheet yet)", 1, true),
+          "  and what it read")
+    eq(rec.status, "done", "the r16check procedure finishes")
+    -- A new run, to Arm.
+    local function rearm()
+        fp("steps ls r16check")
+        rec = record("r16check")
+        S.Next(); S.Run()
+        eq(rec.at, 5, "  armed again")
+    end
+    -- Opted in: the lifted size is the target.
+    rearm()
+    AS.opts.keepLiftedScale = true
+    present(1.4)
+    eq(rec.results[5].check, "PASS", "r16check 5: opted in, the lifted size kept")
+    check(tostring(rec.results[5].detail):find("keepLiftedScale true: dropped at 2.0000 (want 2.0000", 1, true),
+          "  1.4 over 0.7")
+    AS.opts.keepLiftedScale = false
+    -- Nothing changed it while lifted (the fade off, or AltStable#594's fade
+    -- ending at the lifted scale): both rules give 1.4, INCONCLUSIVE (Codex, PR #84).
+    rearm()
+    present(nil)
+    eq(rec.results[5].check, "FAIL", "r16check 5: the scale unchanged while lifted: not a pass")
+    check(tostring(rec.results[5].detail):find("INCONCLUSIVE, the two rules give the same scale (the scale didn't change", 1, true),
+          "  INCONCLUSIVE, saying why")
+    check(tostring(rec.results[5].detail):find("change AltStable's scale in its Options while presented", 1, true), "  and what to do")
+    -- The scale read at the drop, not at the last poll (Codex, PR #84).
+    local L16 = LibStub("LibShowcase-1.0")
+    local function closeNow(whileLifted, final)
+        sheet:SetScale(1.4)
+        check(AS:Enter(sheet), "  AltStable presents")
+        local lifted = sheet:GetScale()
+        ticks(0.1, 20); S.Poll()
+        if whileLifted then sheet:SetScale(whileLifted); ticks(0.1, 20); S.Poll() end
+        sheet:SetScale(final == "lifted" and lifted or final)
+        AS:Exit("closed")            -- no poll since the last change
+        check(not L16.impl.FindLift(sheet), "  dropped inside Exit, before any poll")
+        untilEnded()
+    end
+    -- Changed and closed between two polls: a PASS, read at the drop.
+    rearm()
+    closeNow(nil, 1.4)
+    eq(rec.results[5].check, "PASS", "r16check 5: changed and closed between two polls: read at the drop")
+    check(tostring(rec.results[5].detail):find("1.4000 at the drop", 1, true), "  the final scale")
+    -- A change a poll saw, undone before the close: both rules agree at the
+    -- drop, INCONCLUSIVE, not a PASS.
+    rearm()
+    closeNow(1.4, "lifted")
+    eq(rec.results[5].check, "FAIL", "r16check 5: a change undone before the close: not a pass")
+    check(tostring(rec.results[5].detail):find("INCONCLUSIVE", 1, true), "  INCONCLUSIVE")
+    -- A drop that lands on another scale: FAIL. The sheet's own field
+    -- shadows its SetScale method, so the drop's write lands at 2.
+    rearm()
+    present(1.4, function()
+        local method = getmetatable(sheet).__index.SetScale
+        sheet.SetScale = function(self) return method(self, 2) end
+    end)
+    eq(rec.results[5].check, "FAIL", "r16check 5: a sheet not at the recorded scale: FAIL")
+    check(not tostring(rec.results[5].detail):find("INCONCLUSIVE", 1, true), "  a real FAIL")
+    -- Arm, then nothing presented: the wait doesn't pass on its own.
+    rearm()
+    ticks(0.1, 10); S.Poll()
+    eq(rec.at, 5, "r16check 5: still waiting without a presentation")
+    eq(#errors - errs16, 1, "  one refusal, on purpose")
+    -- Below MINOR 16: the start refuses.
+    local realGet = LibStub.GetLibrary
+    LibStub.GetLibrary = function(self, major, silent)
+        local L, m = realGet(self, major, silent)
+        if major == "LibShowcase-1.0" then return L, 15 end
+        return L, m
+    end
+    fp("steps ls r16check")
+    rec = record("r16check")
+    S.Next()
+    eq(rec.at, 2, "r16check 2: refused under MINOR 16")
+    check(logHas("the loaded library is MINOR 15; this check needs 16"), "  saying why")
+    LibStub.GetLibrary = realGet
+    fp("steps stop")
+    rawset(_G, "AltStableSheet", nil); rawset(_G, "AltStableConfig", nil)
+    UIParent:SetScale(1)
+end
 -- Below MINOR 14: the start refuses.
 do
     local realGet = LibStub.GetLibrary
@@ -1434,13 +1595,10 @@ end
 ------------------------------------------------------------------------------
 -- Nothing went wrong, nothing went to chat, the log clears in place
 ------------------------------------------------------------------------------
-eq(logCount("ERROR"), expectedErrors, "no command or step logged an error but the refusals on purpose")
+checkpointLog()
+eq(loggedErrors, expectedErrors, "no command or step logged an error but the refusals on purpose")
 eq(#errors, expectedErrors, "nothing else reached the error handler" .. (errors[2] and (": " .. errors[2]) or ""))
 eq(#WoW.chat, 0, "nothing went to chat" .. (WoW.chat[1] and (": " .. WoW.chat[1]) or ""))
--- The client reads "|x" as an escape and drops it (GlassChat #55): no line
--- the probe saved has a stray one (its help lines included).
-local stray
-for _, l in ipairs(DB.log) do if WoW.StrayPipe(l) then stray = stray or l end end
 eq(stray, nil, "no stray | in any saved line")
 local log = DB.log
 fp("ls clear")
