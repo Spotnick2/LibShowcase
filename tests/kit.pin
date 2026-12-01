@@ -1,7 +1,9 @@
 # WowTestKit for these tests: the commit, and the client build to test against.
-# build: the newest the kit has data for. LibShowcase records no measured build
-# of its own (docs/DESIGN.md's MEASURED notes name 70205 and later; the old
-# stub read the 70338 dump, which the kit has no data for).
+# build: 70959, kept on purpose: the kit also has 71139 data, and the shared
+# rule moves a repo's build only at an Interface bump or when it needs that
+# build. LibShowcase records no measured build of its own (docs/DESIGN.md's
+# MEASURED notes name 70205 and later; the old stub read the 70338 dump, which
+# the kit has no data for).
 sha=3e60453cfd98db10badf4228d2c08e5756505a87
 build=70959
 api=2
