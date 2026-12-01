@@ -46,23 +46,10 @@ WoW.PROTECTED.SetParent = true
 -- the new parent's (0 with none). test_lease's re-entrant drop and the
 -- mutation "level not restored" rely on both.
 
--- WowTestKit #126: SetIgnoreParentScale is a recorded no-op in the core, and
--- its GetEffectiveScale multiplies every scale up the parents. Here a widget
--- that ignores its parent's scale ends the product with its own (Blizzard's
--- HouseFinderFrameMixin:SelectPlot relies on it), for the drop's rule
--- (Codex, PR #82). Remove when the pin moves past #126.
-function Methods.SetIgnoreParentScale(w, ignore) w._ignoreParentScale = ignore and true or false end
-function Methods.IsIgnoringParentScale(w) return w._ignoreParentScale == true end
-function Methods.GetEffectiveScale(w)
-    if w._escale ~= nil then return w._escale end
-    local s, p, depth = 1, w, 0
-    while p and depth < 64 do
-        s, depth = s * (p._scale or 1), depth + 1
-        if p._ignoreParentScale then break end
-        p = p._parent
-    end
-    return s
-end
+-- The core's SetIgnoreParentScale / IsIgnoringParentScale, with
+-- GetEffectiveScale honouring it, is what the drop's rule for a frame that
+-- ignores its parent's scale is tested on (WowTestKit #126; MEASURED 71139,
+-- docs/DESIGN.md, r16check run #603).
 
 -- A subtree's visibility taken as reported, without its scripts: what
 -- SetUIVisibility does to UIParent here, as the old stub did.
