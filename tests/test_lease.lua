@@ -785,6 +785,18 @@ do
     SC:Drop(loose)
     eq(loose:GetScale(), 1.2, "  changed while lifted: kept")
 
+    -- A frame that ignores its parent's scale: its effective scale is its own
+    -- under UIParent too, so the scale it was given while lifted is kept,
+    -- not divided by UIParent's (Codex, PR #82).
+    local own = newWindow(); own:SetIgnoreParentScale(true); own:SetScale(0.9)
+    eq(own:GetEffectiveScale(), 0.9, "ignoring its parent's scale: its own, under UIParent at 0.64")
+    SC:Lift(own)
+    eq(own:GetScale(), 0.9, "  lifted: unchanged")
+    own:SetScale(0.8)
+    SC:Drop(own)
+    eq(own:GetScale(), 0.8, "  changed while lifted: kept, not divided by UIParent's")
+    eq(own:GetEffectiveScale(), 0.8, "  the same size as lifted")
+
     -- A record from an older copy (no liftedScale): the recorded scale.
     SC:Lift(f)
     lib.state.lifts[1].liftedScale = nil

@@ -274,7 +274,8 @@ owner.
   **`keepLiftedScale`** (opt-in), a drop that finds another scale than `liftedScale` (the
   consumer changed it while lifted: AltStable's scale from Options, AltStable#593) sets the scale
   that keeps the frame's current size under the old parent: `GetEffectiveScale()` read while
-  still lifted, over the parent's (no parent: the scale it has). A consumer that opts in sets
+  still lifted, over the parent's (no parent, or a frame that ignores its parent's scale,
+  `IsIgnoringParentScale()`: the scale it has; Codex, PR #82). A consumer that opts in sets
   its scale while lifted in lifted terms: its scale times `UIParent:GetEffectiveScale()`, as
   AltStable#594 does.
   - **Why opt-in:** a consumer that sets its scale unaware of the lift writes a scale meant for

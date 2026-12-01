@@ -93,7 +93,8 @@ local M = {
     { "drop scale read after the reparent", {
         { "    local scale = I.DropScale(rec)                -- while still lifted\n", "" },
         { "    pcall(frame.SetScale, frame, scale)\n", "    pcall(frame.SetScale, frame, I.DropScale(rec))\n" } } },
-    { "a parentless frame's changed scale not kept", { { "    local pe = 1                                  -- no parent", "    local pe = 0                                  -- no parent" } } },
+    { "a parentless frame's changed scale not kept", { { "    local pe = 1\n", "    local pe = 0\n" } } },
+    { "a frame ignoring its parent's scale divided by it", { { "    if rec.parent and not ignores then", "    if rec.parent then" } } },
     { "level not restored", { { "    if rec.level then pcall(frame.SetFrameLevel, frame, rec.level) end\n", "" } } },
     { "the record cleared after the move", { { "    table.remove(st.lifts, i)\n    local ok = pcall(frame.SetParent, frame, rec.parent)",
                                                "    local ok = pcall(frame.SetParent, frame, rec.parent)\n    table.remove(st.lifts, i)" } } },

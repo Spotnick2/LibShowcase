@@ -458,8 +458,11 @@ function I.DropScale(rec)
         return scale
     end
     local eff = frame.GetEffectiveScale and frame:GetEffectiveScale()
-    local pe = 1                                  -- no parent: keep the scale it has
-    if rec.parent then
+    -- No parent, or a frame that ignores its parent's scale (its effective
+    -- scale is its own under any parent): keep the scale it has (Codex, PR #82).
+    local pe = 1
+    local ignores = frame.IsIgnoringParentScale and frame:IsIgnoringParentScale()
+    if rec.parent and not ignores then
         pe = rec.parent.GetEffectiveScale and rec.parent:GetEffectiveScale()
     end
     if type(eff) == "number" and eff > 0 and type(pe) == "number" and pe > 0 then
