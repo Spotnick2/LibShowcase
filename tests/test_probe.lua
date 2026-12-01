@@ -1428,35 +1428,58 @@ do
     eq(#DB.r16.trials, 7, "  each trial saved")
     eq(SC.opts.keepLiftedScale, false, "  keepLiftedScale back off")
     check(not SC:IsOwner(), "  nothing left lifted, the lease free")
+    -- A drop refused (left lifted): those trials FAIL, though a frame already
+    -- at the wanted scale reads it (Codex, PR #84).
+    S.Back()
+    SC.Drop = function() return false end
+    S.Run()
+    SC.Drop = nil
+    local L = LibStub("LibShowcase-1.0")
+    L.impl.DropAll(); L.impl.MaybeRelease()
+    eq(rec.results[3].check, "FAIL", "r16check 3: drops refused: FAIL")
+    check(tostring(rec.results[3].detail):find("2 of 7 trials passed", 1, true), "  only the two premises pass")
+    check(DB.r16.trials[7]:find("^FAIL ignoring its parent's scale") and DB.r16.trials[7]:find("NOT PUT BACK", 1, true),
+          "  the trial whose values would pass says why it doesn't")
+    check(not SC:IsOwner(), "  cleaned up")
+    S.Back(); S.Run()
+    eq(rec.results[3].check, "PASS", "r16check 3: measured again, every trial passes")
     eq(rec.at, 4, "  on Arm")
     -- No AltStable: Arm refuses.
     S.Run()
-    eq(rec.at, 4, "r16check 4: Arm refused without AltStable's sheet")
-    check(logHas("no AltStableSheet"), "  saying why")
-    -- AltStable before #594, not opted in: its fade ends on its scale alone
-    -- while the sheet is lifted; the drop puts back the recorded 1.4.
+    eq(rec.at, 4, "r16check 4: Arm refused without AltStable")
+    check(logHas("AltStable isn't loaded on this character"), "  saying why")
+    -- AltStable loaded, its sheet not made yet (a fresh login): Arm works,
+    -- and the sheet is found when it first appears (Codex, PR #84).
+    rawset(_G, "AltStableConfig", { scale = 1.4 })
+    S.Run()
+    eq(rec.at, 5, "r16check 4: armed before the sheet exists")
+    check(tostring(rec.results[4].detail):find("(no sheet yet), AltStable's setting 1.4000", 1, true), "  saying so")
+    ticks(0.1, 5); S.Poll()
+    eq(rec.at, 5, "  waiting, no sheet")
     local sheet = CreateFrame("Frame", "AltStableSheet", UIParent)
     rawset(_G, "AltStableSheet", sheet)
-    rawset(_G, "AltStableConfig", { scale = 1.4 })
-    sheet:SetScale(1.4)
     local AS = LibStub("LibShowcase-1.0"):New({ owner = "AltStable" })
-    local function present(beforeExit)
+    -- `whileLifted`: the scale AltStable sets once lifted (its fade's end,
+    -- or its Options), nil to leave the lifted one.
+    local function present(whileLifted, beforeExit)
         sheet:SetScale(1.4)          -- at rest under UIParent
         check(AS:Enter(sheet), "  AltStable presents")
         S.Poll()
-        sheet:SetScale(1.4)          -- the opening fade's end, unaware of the lift
+        if whileLifted then sheet:SetScale(whileLifted) end
         ticks(0.1, 20); S.Poll()
         if beforeExit then beforeExit() end
         AS:Exit("closed")
         untilEnded()
         sheet.SetScale = nil
     end
-    S.Run()   -- Arm
-    eq(rec.at, 5, "r16check 4: armed")
-    present()
+    -- Not opted in, the scale changed while lifted (AltStable before #594:
+    -- the fade ends on its setting alone): the recorded 1.4 comes back.
+    present(1.4)
     eq(rec.results[5].check, "PASS", "r16check 5: AltStable's sheet back at the recorded scale")
-    check(tostring(rec.results[5].detail):find("lifted by AltStable, keepLiftedScale false: dropped at 1.4000 (want 1.4000", 1, true),
-          "  saying so")
+    check(tostring(rec.results[5].detail):find("lifted by AltStable, keepLiftedScale false: dropped at 1.4000 (want 1.4000"
+          .. ": the scale recorded at the lift; the other rule 2.0000)", 1, true), "  saying so")
+    check(tostring(rec.results[5].detail):find("lifted at 0.9800, 1.4000 while lifted; before the lift (no sheet yet)", 1, true),
+          "  and what it read")
     eq(rec.status, "done", "the r16check procedure finishes")
     -- A new run, to Arm.
     local function rearm()
@@ -1468,19 +1491,28 @@ do
     -- Opted in: the lifted size is the target.
     rearm()
     AS.opts.keepLiftedScale = true
-    present()
+    present(1.4)
     eq(rec.results[5].check, "PASS", "r16check 5: opted in, the lifted size kept")
     check(tostring(rec.results[5].detail):find("keepLiftedScale true: dropped at 2.0000 (want 2.0000", 1, true),
           "  1.4 over 0.7")
     AS.opts.keepLiftedScale = false
+    -- Nothing changed it while lifted (the fade off, or AltStable#594's fade
+    -- ending at the lifted scale): both rules give 1.4, INCONCLUSIVE (Codex, PR #84).
+    rearm()
+    present(nil)
+    eq(rec.results[5].check, "FAIL", "r16check 5: the scale unchanged while lifted: not a pass")
+    check(tostring(rec.results[5].detail):find("INCONCLUSIVE, the two rules give the same scale (the scale didn't change", 1, true),
+          "  INCONCLUSIVE, saying why")
+    check(tostring(rec.results[5].detail):find("change AltStable's scale in its Options while presented", 1, true), "  and what to do")
     -- A drop that lands on another scale: FAIL. The sheet's own field
     -- shadows its SetScale method, so the drop's write lands at 2.
     rearm()
-    present(function()
+    present(1.4, function()
         local method = getmetatable(sheet).__index.SetScale
         sheet.SetScale = function(self) return method(self, 2) end
     end)
     eq(rec.results[5].check, "FAIL", "r16check 5: a sheet not at the recorded scale: FAIL")
+    check(not tostring(rec.results[5].detail):find("INCONCLUSIVE", 1, true), "  a real FAIL")
     -- Arm, then nothing presented: the wait doesn't pass on its own.
     rearm()
     ticks(0.1, 10); S.Poll()

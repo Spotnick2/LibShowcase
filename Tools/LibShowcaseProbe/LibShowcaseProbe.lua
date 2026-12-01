@@ -2745,20 +2745,23 @@ local function R16Frames()
 end
 
 -- One trial: set the frame's scale, lift it, maybe change it, drop it.
--- Returns the scale and effective scale after the drop, the effective scale
--- just before it and while lifted, and the scale read back before the lift.
+-- Returns the scale and effective scale after the drop, whether the drop
+-- put it back (Drop's result, no lift left, the old parent: a refused drop
+-- could leave values that pass, Codex, PR #84), the effective scale while
+-- lifted, and the scale read back before the lift.
 local function R16Trial(frame, start, keep, change)
     frame:SetScale(start)
-    local read = frame:GetScale()
+    local read, parent = frame:GetScale(), frame:GetParent()
     SC.opts.keepLiftedScale = keep
     local ok, why = SC:Lift(frame)
     if not ok then error("Lift refused: " .. tostring(why), 0) end
     local lifted = frame:GetEffectiveScale()
     if change then frame:SetScale(change) end
-    local before = frame:GetEffectiveScale()
-    SC:Drop(frame)
-    return frame:GetScale(), frame:GetEffectiveScale(), before, lifted, read
+    local dropped = SC:Drop(frame)
+    local back = dropped == true and not SC:IsLifted(frame) and frame:GetParent() == parent
+    return frame:GetScale(), frame:GetEffectiveScale(), back, lifted, read
 end
+local function R16Back(back) return back and "" or " NOT PUT BACK (the drop refused, or another parent)" end
 
 local function R16Measure()
     R16.obs.rule = nil
@@ -2785,24 +2788,25 @@ local function R16Measure()
                 R16Num(own:GetEffectiveScale())))
         -- Unchanged: exactly the scale read before the lift (the recorded
         -- one), so liftedScale's read-back matched what the client holds.
-        local s, e, _, lifted, read = R16Trial(child, 0.8, true, nil)
-        trial(R16Near(lifted, 0.8 * pe) and s == read,
-            ("opted in, unchanged: lifted at effective %s (want %s), dropped at %s (want exactly %s, read before the lift)")
-                :format(R16Num(lifted), R16Num(0.8 * pe), tostring(s), tostring(read)))
-        s, e = R16Trial(child, 0.8, true, 1.25 * pe)
-        trial(R16Near(s, 1.25) and R16Near(e, 1.25 * pe),
-            ("opted in, changed while lifted, under the 0.64 parent: dropped at %s (want 1.25), effective %s (want %s)")
-                :format(R16Num(s), R16Num(e), R16Num(1.25 * pe)))
-        s, e = R16Trial(top, 1, true, 1.25 * ui)
-        trial(R16Near(s, 1.25) and R16Near(e, 1.25 * ui),
-            ("opted in, changed while lifted, under UIParent at %s: dropped at %s (want 1.25), effective %s (want %s)")
-                :format(R16Num(ui), R16Num(s), R16Num(e), R16Num(1.25 * ui)))
-        s = R16Trial(child, 0.8, false, 1.25 * pe)
-        trial(R16Near(s, 0.8), ("not opted in, changed while lifted: dropped at %s (want 0.8, the recorded scale)"):format(R16Num(s)))
-        s, e = R16Trial(own, 0.9, true, 0.8)
-        trial(R16Near(s, 0.8) and R16Near(e, 0.8),
-            ("ignoring its parent's scale, opted in, changed to 0.8 while lifted: dropped at %s, effective %s (want 0.8 and 0.8)")
-                :format(R16Num(s), R16Num(e)))
+        local s, e, back, lifted, read = R16Trial(child, 0.8, true, nil)
+        trial(back and R16Near(lifted, 0.8 * pe) and s == read,
+            ("opted in, unchanged: lifted at effective %s (want %s), dropped at %s (want exactly %s, read before the lift)%s")
+                :format(R16Num(lifted), R16Num(0.8 * pe), tostring(s), tostring(read), R16Back(back)))
+        s, e, back = R16Trial(child, 0.8, true, 1.25 * pe)
+        trial(back and R16Near(s, 1.25) and R16Near(e, 1.25 * pe),
+            ("opted in, changed while lifted, under the 0.64 parent: dropped at %s (want 1.25), effective %s (want %s)%s")
+                :format(R16Num(s), R16Num(e), R16Num(1.25 * pe), R16Back(back)))
+        s, e, back = R16Trial(top, 1, true, 1.25 * ui)
+        trial(back and R16Near(s, 1.25) and R16Near(e, 1.25 * ui),
+            ("opted in, changed while lifted, under UIParent at %s: dropped at %s (want 1.25), effective %s (want %s)%s")
+                :format(R16Num(ui), R16Num(s), R16Num(e), R16Num(1.25 * ui), R16Back(back)))
+        s, e, back = R16Trial(child, 0.8, false, 1.25 * pe)
+        trial(back and R16Near(s, 0.8), ("not opted in, changed while lifted: dropped at %s (want 0.8, the recorded scale)%s")
+            :format(R16Num(s), R16Back(back)))
+        s, e, back = R16Trial(own, 0.9, true, 0.8)
+        trial(back and R16Near(s, 0.8) and R16Near(e, 0.8),
+            ("ignoring its parent's scale, opted in, changed to 0.8 while lifted: dropped at %s, effective %s (want 0.8 and 0.8)%s")
+                :format(R16Num(s), R16Num(e), R16Back(back)))
     end)
     SC.opts.keepLiftedScale = held
     for _, f in ipairs({ child, own, top, loose }) do
@@ -2813,47 +2817,63 @@ local function R16Measure()
         ("%d of %d trials passed (UIParent's effective scale %s)"):format(#lines - failed, #lines, R16Num(ui)), "== ")
 end
 
--- Part 2: AltStable's sheet. Arm notes nothing yet; the wait step watches
--- for the sheet's lift, keeps its record's values while it lasts, then reads
--- the scale once the lift is gone and the lease free.
+-- Part 2: AltStable's sheet. AltStable makes it on first use, so Arm needs
+-- AltStable loaded (its saved AltStableConfig), not the sheet (Codex, PR
+-- #84). The wait step finds the sheet's lift, keeps its record's values and
+-- the sheet's last scale while it lasts, then reads the scale once the lift
+-- is gone and the lease free. A pass needs a trial that tells the two drop
+-- rules apart: the scale changed while lifted, and the recorded scale differs
+-- from the one that keeps the lifted size. Otherwise both rules give the same
+-- result, and the run is INCONCLUSIVE (Codex, PR #84): with AltStable#594 the
+-- fade ends at the lifted scale itself, so the step asks for a scale change.
 local function R16Sheet() return rawget(_G, "AltStableSheet") end
 local function R16Arm()
     R16.obs.sheet, R16.sheet = nil, nil
-    local sheet = R16Sheet()
-    if type(sheet) ~= "table" or not sheet.GetScale then
-        error("no AltStableSheet: AltStable isn't loaded on this character (Skip this part)", 0)
-    end
-    if lib().impl.FindLift(sheet) then error("the sheet is lifted already: close it, then Arm", 0) end
-    R16.sheet = { before = sheet:GetScale() }
     local cfg = rawget(_G, "AltStableConfig")
-    local line = ("armed: the sheet's scale %s, AltStable's setting %s"):format(R16Num(R16.sheet.before),
-        R16Num(type(cfg) == "table" and cfg.scale or nil))
+    if type(cfg) ~= "table" then
+        error("AltStable isn't loaded on this character (no AltStableConfig): Skip this part", 0)
+    end
+    local sheet = R16Sheet()
+    if type(sheet) == "table" and lib().impl.FindLift(sheet) then error("the sheet is lifted already: close it, then Arm", 0) end
+    R16.sheet = { before = type(sheet) == "table" and sheet:GetScale() or nil }
+    local line = ("armed: the sheet's scale %s, AltStable's setting %s"):format(
+        R16.sheet.before and R16Num(R16.sheet.before) or "(no sheet yet)", R16Num(cfg.scale))
     say("== r16check " .. line)
     return true, line
 end
 local function R16SheetWait()
     local w, sheet = R16.sheet, R16Sheet()
     if not w then return R16Observe("sheet", false, "not armed") end
-    local rec = lib().impl.FindLift(sheet)
+    local rec = type(sheet) == "table" and lib().impl.FindLift(sheet)
     if rec then
         w.seen = true
-        w.recorded, w.keep = rec.scale, rec.inst and rec.inst.opts and rec.inst.opts.keepLiftedScale == true
+        w.recorded, w.liftedScale = rec.scale, rec.liftedScale
+        w.keep = rec.inst and rec.inst.opts and rec.inst.opts.keepLiftedScale == true
         w.owner = rec.inst and tostring(rec.inst.owner)
-        w.liftedEff = sheet:GetEffectiveScale()
-        return false, "presenting: close the sheet when it has settled"
+        w.last, w.liftedEff = sheet:GetScale(), sheet:GetEffectiveScale()
+        return false, "presenting: change AltStable's scale, then close the sheet"
     end
     if not w.seen then return false, "waiting for AltStable's presentation" end
     if lib().state.owner ~= nil then return false, "the presentation is ending" end
     local s, e = sheet:GetScale(), sheet:GetEffectiveScale()
     local pe = UIParent:GetEffectiveScale()
-    local want = w.keep and w.liftedEff / pe or w.recorded
+    local kept, recorded = w.liftedEff / pe, w.recorded
+    local want = w.keep and kept or recorded
     local onParent = sheet:GetParent() == UIParent
+    local changed = w.liftedScale ~= nil and not R16Near(w.last, w.liftedScale)
+    local distinct = not R16Near(kept, recorded)
     R16.sheet = nil
-    return R16Observe("sheet", onParent and R16Near(s, want),
-        ("lifted by %s, keepLiftedScale %s: dropped at %s (want %s: %s), effective %s; before the lift %s, back under UIParent %s")
-            :format(tostring(w.owner), tostring(w.keep), R16Num(s), R16Num(want),
-                w.keep and "its lifted size kept" or "the scale recorded at the lift",
-                R16Num(e), R16Num(w.before), tostring(onParent)))
+    local line = ("lifted by %s, keepLiftedScale %s: dropped at %s (want %s: %s; the other rule %s), effective %s;"
+        .. " lifted at %s, %s while lifted; before the lift %s, back under UIParent %s"):format(tostring(w.owner),
+        tostring(w.keep), R16Num(s), R16Num(want), w.keep and "its lifted size kept" or "the scale recorded at the lift",
+        R16Num(w.keep and recorded or kept), R16Num(e), R16Num(w.liftedScale), R16Num(w.last),
+        w.before and R16Num(w.before) or "(no sheet yet)", tostring(onParent))
+    if not (changed and distinct) then
+        return R16Observe("sheet", false, "INCONCLUSIVE, the two rules give the same scale ("
+            .. (changed and "the change kept the lifted size" or "the scale didn't change while lifted")
+            .. "): Arm again, and change AltStable's scale in its Options while presented. " .. line)
+    end
+    return R16Observe("sheet", onParent and R16Near(s, want), line)
 end
 local function R16LeaveSheet(outcome) if outcome ~= "back" then R16.sheet = nil end end
 
@@ -2865,8 +2885,9 @@ Probe:Steps("r16check", {
     { text = "Checking the library.", auto = true, run = R16Start },
     { text = "Measuring the drop's scale on the probe's own frames.", auto = true, run = R16Measure,
       check = R16Check("rule") },
-    { text = "Arm, then open AltStable's sheet with its presentation mode on (the game UI hides). Let it settle,"
-        .. " then close it. (No AltStable on this character: Skip this and the next two.)",
+    { text = "Arm, then open AltStable's sheet with its presentation mode on (the game UI hides). Once it has"
+        .. " settled, change AltStable's scale in its Options (Appearance), then close the sheet. Set the scale"
+        .. " back afterwards. (No AltStable on this character: Skip this and the next step.)",
       button = "Arm", run = R16Arm },
     { text = "Waiting for AltStable's presentation to start and end.", timeout = 300, wait = R16SheetWait,
       check = R16Check("sheet"), leave = R16LeaveSheet },
