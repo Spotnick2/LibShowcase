@@ -2916,8 +2916,9 @@ Probe:Steps("r16check", {
     { text = "Measuring the drop's scale on the probe's own frames.", auto = true, run = R16Measure,
       check = R16Check("rule") },
     { text = "Arm, then open AltStable's sheet with its presentation mode on (the game UI hides). Once it has"
-        .. " settled, change AltStable's scale in its Options (Appearance), then close the sheet. Set the scale"
-        .. " back afterwards. (No AltStable on this character: Skip this and the next step.)",
+        .. " settled, move the scale slider in AltStable's Options (Appearance) to another value and leave it"
+        .. " there, then close the sheet. Afterwards, open the sheet again to set the scale back (Options are in"
+        .. " it). (No AltStable on this character: Skip this and the next step.)",
       button = "Arm", run = R16Arm },
     { text = "Waiting for AltStable's presentation to start and end.", timeout = 300, wait = R16SheetWait,
       check = R16Check("sheet"), leave = R16LeaveSheet },
